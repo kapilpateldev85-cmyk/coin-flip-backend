@@ -20,7 +20,7 @@ import { apiRouter } from './routes/index.js';
 export const ALLOWED_ORIGINS = [
   'http://localhost:3000',
   'http://127.0.0.1:3000',
-  'https://coin-flip-client-lmom.vercel.app',
+  'https://coin-flip-client-zl6y-3frb6vwmp-kapilpateldev85-cmyks-projects.vercel.app',
 ];
 
 /**
