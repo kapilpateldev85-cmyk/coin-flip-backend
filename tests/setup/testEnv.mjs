@@ -29,13 +29,12 @@ if (!/127\.0\.0\.1|localhost/.test(process.env.MONGODB_URI)) {
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test-secret-value-that-is-long-enough-to-pass-validation-000000';
 process.env.JWT_EXPIRES_IN = '1h';
-process.env.CORS_ORIGIN = 'http://localhost:3000,http://127.0.0.1:3000';
 
-// Fixed game economics so assertions can use literal numbers.
+// Fixed game economics so assertions can use literal numbers:
+// 5 seats x $10 = a $50 pot, each player opening on $100.
 process.env.BET_AMOUNT = '10';
-process.env.PAYOUT_MULTIPLIER = '2';
-process.env.SIGNUP_BONUS = '100';
-process.env.TIE_MIN_PARTICIPANTS = '2';
+process.env.PLAYERS_PER_ROUND = '5';
+process.env.PLAYER_STARTING_BALANCE = '100';
 
 // The suite intentionally hammers endpoints; limits are exercised in a
 // dedicated test that overrides these.

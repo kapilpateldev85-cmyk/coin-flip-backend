@@ -433,3 +433,153 @@ export const verifyRound = async (ownerId, roundId) => {
     algorithm: 'result = (HMAC_SHA256(serverSeed, `${roundId}:${nonce}`)[0] & 1) === 0 ? HEADS : TAILS',
   };
 };
+
+/* ------------------------------------------------------------------ *
+ * Session control — cancel, reset
+ * ------------------------------------------------------------------ */
+
+/**
+ * Abandons the open round and hands every staked player their money back.
+ *
+ * Only an un-flipped round can be cancelled: once the coin is flipped the
+ * result exists and the pot has been distributed, so there is nothing to undo.
+ * A fresh round opens immediately afterwards.
+ */
+export const cancelRound = async (ownerId, roundId) => {
+  if (!mongoose.isValidObjectId(roundId)) throw ApiError.badRequest('Invalid round id');
+
+  await withTransaction(async (session) => {
+    const round = await Round.findOne({ _id: roundId, owner: ownerId }).session(session);
+    if (!round) throw ApiError.notFound('Round not found');
+
+    if (round.status === ROUND_STATUS.SETTLED) {
+      throw ApiError.conflict('This round has already been flipped and cannot be cancelled.', {
+        code: 'ROUND_ALREADY_SETTLED',
+      });
+    }
+    if (round.status === ROUND_STATUS.CANCELLED) {
+      throw ApiError.conflict('This round was already cancelled.', { code: 'ROUND_CANCELLED' });
+    }
+    if (round.status === ROUND_STATUS.SETTLING) {
+      throw ApiError.conflict('This round is being settled. Try again in a moment.', {
+        code: 'ROUND_SETTLING',
+      });
+    }
+
+    // Claim the transition first, so a concurrent cancel or flip loses the race.
+    const claimed = await Round.findOneAndUpdate(
+      { _id: round._id, owner: ownerId, status: ROUND_STATUS.OPEN },
+      { $set: { status: ROUND_STATUS.CANCELLED, cancelledAt: new Date() } },
+      { new: true, session },
+    );
+    if (!claimed) {
+      throw ApiError.conflict('This round is no longer open.', { code: 'ROUND_CLOSED' });
+    }
+
+    const bets = await Bet.find({ round: round._id }).session(session);
+
+    for (const bet of bets) {
+      await credit(
+        {
+          playerId: bet.player,
+          ownerId,
+          amountCents: bet.stakeCents,
+          type: TXN_TYPE.BET_CANCELLED,
+          roundId: round._id,
+          betId: bet._id,
+          idempotencyKey: `cancel:${bet._id}`,
+          note: 'Round cancelled — stake returned',
+        },
+        session,
+      );
+    }
+
+    if (bets.length) {
+      await Bet.bulkWrite(
+        bets.map((bet) => ({
+          updateOne: {
+            filter: { _id: bet._id },
+            update: { $set: { status: BET_STATUS.CANCELLED, payoutCents: bet.stakeCents } },
+          },
+        })),
+        { session },
+      );
+    }
+
+    return claimed;
+  });
+
+  // A cancelled round no longer holds the OPEN slot, so this can create the next.
+  await ensureOpenRound(ownerId);
+
+  return getTable(ownerId);
+};
+
+/**
+ * Starts the table over: cancels any open round (refunding stakes) and puts
+ * every player back on the opening balance.
+ *
+ * Balances are corrected with a ledger entry rather than by overwriting the
+ * number, so the audit trail still explains how each balance got where it is.
+ * Past rounds are kept for the same reason — use the history page to review
+ * them.
+ */
+export const resetTable = async (ownerId) => {
+  const openRound = await Round.findOne({ owner: ownerId, status: ROUND_STATUS.OPEN });
+
+  // Refund anything staked in the open round before touching balances, so the
+  // adjustment below is computed against settled numbers.
+  if (openRound && openRound.betCount > 0) {
+    await cancelRound(ownerId, String(openRound._id));
+  } else if (openRound) {
+    await Round.updateOne(
+      { _id: openRound._id, status: ROUND_STATUS.OPEN },
+      { $set: { status: ROUND_STATUS.CANCELLED, cancelledAt: new Date() } },
+    );
+  }
+
+  const openingCents = toCents(env.PLAYER_STARTING_BALANCE);
+
+  await withTransaction(async (session) => {
+    const players = await Player.find({ owner: ownerId }).session(session);
+
+    for (const player of players) {
+      const deltaCents = openingCents - player.balanceCents;
+      if (deltaCents === 0) continue;
+
+      // A unique key per reset keeps the ledger append-only without blocking
+      // repeat resets.
+      const key = `reset:${player._id}:${Date.now()}:${player.balanceCents}`;
+
+      if (deltaCents > 0) {
+        await credit(
+          {
+            playerId: player._id,
+            ownerId,
+            amountCents: deltaCents,
+            type: TXN_TYPE.ADJUSTMENT,
+            idempotencyKey: key,
+            note: 'Table reset to opening balance',
+          },
+          session,
+        );
+      } else {
+        await debit(
+          {
+            playerId: player._id,
+            ownerId,
+            amountCents: -deltaCents,
+            type: TXN_TYPE.ADJUSTMENT,
+            idempotencyKey: key,
+            note: 'Table reset to opening balance',
+          },
+          session,
+        );
+      }
+    }
+  });
+
+  await ensureOpenRound(ownerId);
+
+  return getTable(ownerId);
+};

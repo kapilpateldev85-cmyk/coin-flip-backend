@@ -29,10 +29,6 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   JWT_EXPIRES_IN: z.string().default('7d'),
 
-  // Comma-separated allowlist. Both localhost and 127.0.0.1 are included by
-  // default because browsers treat them as different origins, and opening the
-  // "wrong" one is the most common cause of a dead-looking local setup.
-  CORS_ORIGIN: z.string().default('http://localhost:3000,http://127.0.0.1:3000'),
   COOKIE_DOMAIN: z.string().optional(),
 
   // Tunable so a CI/integration run can raise the ceiling without disabling
@@ -45,13 +41,13 @@ const schema = z.object({
   SEED_NAME: z.string().trim().min(2).max(60).default('Demo Player'),
   SEED_EMAIL: z.string().trim().toLowerCase().email().optional(),
   SEED_PASSWORD: z.string().min(8, 'SEED_PASSWORD must be at least 8 characters').optional(),
-  SEED_BALANCE: z.coerce.number().min(0).optional(),
 
   BET_AMOUNT: z.coerce.number().positive().default(10),
   // Seats per round. The round stays open until this many players have bet,
   // then it can be flipped and the whole pot is split among the winners.
   PLAYERS_PER_ROUND: z.coerce.number().int().min(2).max(50).default(5),
-  SIGNUP_BONUS: z.coerce.number().min(0).default(100),
+  // Opening balance given to each seat at the table.
+  PLAYER_STARTING_BALANCE: z.coerce.number().min(0).default(100),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -64,5 +60,4 @@ if (!parsed.success) {
 export const env = {
   ...parsed.data,
   isProd: parsed.data.NODE_ENV === 'production',
-  corsOrigins: parsed.data.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean),
 };

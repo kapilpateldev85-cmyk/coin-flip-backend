@@ -35,6 +35,7 @@ const roundSchema = new mongoose.Schema(
     totalPayoutCents: { type: Number, default: 0 },
 
     settledAt: { type: Date, default: null },
+    cancelledAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

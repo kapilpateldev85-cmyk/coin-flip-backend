@@ -1,27 +1,24 @@
 /**
- * Seeds the login user defined in .env so you have an account to sign in with.
+ * Seeds the host account from .env, plus its 5-seat table.
  *
- *   npm run seed                 create (or update) the SEED_* user
- *   npm run seed -- --reset      ALSO wipe all users, rounds, bets and ledger
+ *   npm run seed                 create (or update) the SEED_* host + table
+ *   npm run seed -- --reset      ALSO wipe all hosts, players, rounds, bets, ledger
  *   npm run seed -- --reset --force   allow --reset when NODE_ENV=production
  *
- * Safe by default: it never deletes anything unless you pass --reset. That
- * matters because MONGODB_URI may well point at a live Atlas cluster.
- *
- * Re-running is idempotent — an existing user has their name, password and
- * balance reset to the .env values rather than erroring, so this doubles as a
- * "reset my password" command.
+ * Safe by default: nothing is deleted unless you pass --reset. That matters
+ * because MONGODB_URI may point at a live Atlas cluster.
  */
 import { connectDB, disconnectDB } from '../config/db.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
-import { TXN_TYPE } from '../constants/index.js';
 import { Bet } from '../models/bet.model.js';
+import { Player } from '../models/player.model.js';
 import { Round } from '../models/round.model.js';
 import { Transaction } from '../models/transaction.model.js';
 import { User } from '../models/user.model.js';
 import { ensureOpenRound } from '../modules/game/round.service.js';
-import { toCents, toDollars } from '../utils/money.js';
+import { ensurePlayers } from '../modules/game/table.service.js';
+import { toDollars } from '../utils/money.js';
 
 const args = process.argv.slice(2);
 const RESET = args.includes('--reset');
@@ -31,7 +28,7 @@ const run = async () => {
   if (!env.SEED_EMAIL || !env.SEED_PASSWORD) {
     logger.error(
       'SEED_EMAIL and SEED_PASSWORD are not set. Add them to .env:\n' +
-        '  SEED_NAME=Demo Player\n' +
+        '  SEED_NAME=Table Host\n' +
         '  SEED_EMAIL=you@example.com\n' +
         '  SEED_PASSWORD=YourPassword123\n',
     );
@@ -43,71 +40,54 @@ const run = async () => {
   if (RESET) {
     if (env.isProd && !FORCE) {
       logger.error(
-        'Refusing to --reset with NODE_ENV=production. This deletes every user, ' +
-          'round, bet and ledger entry. Re-run with --force if you really mean it.',
+        'Refusing to --reset with NODE_ENV=production. This deletes every host, ' +
+          'player, round, bet and ledger entry. Re-run with --force if you mean it.',
       );
       await disconnectDB();
       process.exit(1);
     }
 
-    logger.warn('--reset: deleting all users, rounds, bets and ledger entries');
-    const [users, rounds, bets, txns] = await Promise.all([
+    logger.warn('--reset: deleting all hosts, players, rounds, bets and ledger entries');
+    const [users, players, rounds, bets, txns] = await Promise.all([
       User.deleteMany({}),
+      Player.deleteMany({}),
       Round.deleteMany({}),
       Bet.deleteMany({}),
       Transaction.deleteMany({}),
     ]);
     logger.info(
-      `Deleted ${users.deletedCount} users, ${rounds.deletedCount} rounds, ` +
-        `${bets.deletedCount} bets, ${txns.deletedCount} ledger entries`,
+      `Deleted ${users.deletedCount} hosts, ${players.deletedCount} players, ` +
+        `${rounds.deletedCount} rounds, ${bets.deletedCount} bets, ${txns.deletedCount} ledger entries`,
     );
   }
 
-  const balanceCents = toCents(env.SEED_BALANCE ?? env.SIGNUP_BONUS);
-  const existing = await User.findOne({ email: env.SEED_EMAIL });
+  let user = await User.findOne({ email: env.SEED_EMAIL });
 
-  if (existing) {
-    existing.name = env.SEED_NAME;
-    existing.balanceCents = balanceCents;
-    await existing.setPassword(env.SEED_PASSWORD);
-    await existing.save();
-    logger.info(`Updated existing user ${env.SEED_EMAIL} (password and balance reset)`);
-  } else {
-    const user = new User({
-      name: env.SEED_NAME,
-      email: env.SEED_EMAIL,
-      balanceCents,
-    });
+  if (user) {
+    user.name = env.SEED_NAME;
     await user.setPassword(env.SEED_PASSWORD);
     await user.save();
-
-    // Mirror the credit in the ledger so the balance is explainable, matching
-    // what registration through the API would have recorded.
-    if (balanceCents > 0) {
-      await Transaction.create({
-        user: user._id,
-        type: TXN_TYPE.SIGNUP_BONUS,
-        amountCents: balanceCents,
-        balanceAfterCents: balanceCents,
-        idempotencyKey: `signup:${user._id}`,
-        note: 'Seeded starting balance',
-      });
-    }
-    logger.info(`Created user ${env.SEED_EMAIL}`);
+    logger.info(`Updated existing host ${env.SEED_EMAIL} (password reset)`);
+  } else {
+    user = new User({ name: env.SEED_NAME, email: env.SEED_EMAIL });
+    await user.setPassword(env.SEED_PASSWORD);
+    await user.save();
+    logger.info(`Created host ${env.SEED_EMAIL}`);
   }
 
-  const round = await ensureOpenRound();
+  const players = await ensurePlayers(user._id);
+  const round = await ensureOpenRound(user._id);
 
   logger.info('Seed complete');
-  logger.info(`  login    : ${env.SEED_EMAIL}`);
-  logger.info(`  password : (the SEED_PASSWORD value in .env)`);
-  logger.info(`  balance  : $${toDollars(balanceCents)}`);
-  logger.info(`  open round: ${round._id}`);
-  logger.info('');
-  logger.info(
-    'Note: the tie rule (all players on the same side) needs 2+ players in one ' +
-      'round — register a second account in the app to try it.',
-  );
+  logger.info(`  login      : ${env.SEED_EMAIL}`);
+  logger.info(`  password   : (the SEED_PASSWORD value in .env)`);
+  logger.info(`  table      : ${players.length} seats`);
+  for (const p of players) {
+    logger.info(`    seat ${p.seat}: ${p.name} — $${toDollars(p.balanceCents)}`);
+  }
+  logger.info(`  stake      : $${env.BET_AMOUNT} per player`);
+  logger.info(`  full pot   : $${env.BET_AMOUNT * env.PLAYERS_PER_ROUND}`);
+  logger.info(`  open round : ${round._id}`);
 
   await disconnectDB();
 };

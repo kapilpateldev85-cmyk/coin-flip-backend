@@ -10,6 +10,31 @@ import { errorHandler, notFound } from './middlewares/error.middleware.js';
 import { globalLimiter } from './middlewares/rateLimit.middleware.js';
 import { apiRouter } from './routes/index.js';
 
+/**
+ * Origins allowed to call this API, hardcoded here rather than read from .env.
+ *
+ * Add a deployment by editing this list — it needs a redeploy to take effect,
+ * which is the trade for not depending on an environment variable being set
+ * correctly on the host.
+ */
+export const ALLOWED_ORIGINS = [
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'https://coin-flip-client.onrender.com',
+];
+
+/**
+ * Browsers send an Origin with no path and no trailing slash
+ * ("https://app.example.com"), so entries are normalised the same way. That
+ * means a URL pasted straight from the address bar — trailing slash included —
+ * still matches instead of silently failing every preflight.
+ */
+const normalise = (origin) => String(origin).trim().replace(/\/+$/, '');
+
+const ALLOWED = new Set(ALLOWED_ORIGINS.map(normalise));
+
+export const isOriginAllowed = (origin) => !origin || ALLOWED.has(normalise(origin));
+
 export const createApp = () => {
   const app = express();
 
@@ -24,7 +49,7 @@ export const createApp = () => {
       // 403 (a deliberate refusal), not a 500 — so pass an ApiError, because a
       // bare Error would fall through to the generic 500 branch.
       origin: (origin, cb) =>
-        !origin || env.corsOrigins.includes(origin)
+        isOriginAllowed(origin)
           ? cb(null, true)
           : cb(ApiError.forbidden(`Origin ${origin} is not allowed`, { code: 'CORS_REJECTED' })),
       credentials: true,
