@@ -35,6 +35,15 @@ const schema = z.object({
   CORS_ORIGIN: z.string().default('http://localhost:3000,http://127.0.0.1:3000'),
   COOKIE_DOMAIN: z.string().optional(),
 
+  // Cookie flags, explicit rather than inferred from NODE_ENV.
+  //
+  // When the frontend and API are on different sites (vercel.app -> onrender.com)
+  // the session cookie MUST be SameSite=None; Secure, or the browser will refuse
+  // to send it and every request looks unauthenticated. Left unset, these follow
+  // NODE_ENV: production => none/secure, otherwise lax/insecure.
+  COOKIE_SAMESITE: z.enum(['none', 'lax', 'strict']).optional(),
+  COOKIE_SECURE: z.enum(['true', 'false']).optional(),
+
   // Tunable so a CI/integration run can raise the ceiling without disabling
   // the protection outright.
   RATE_LIMIT_AUTH_MAX: z.coerce.number().int().positive().default(20),
@@ -61,9 +70,30 @@ if (!parsed.success) {
   process.exit(1);
 }
 
+const isProd = parsed.data.NODE_ENV === 'production';
+
+// Defaults chosen so a cross-site production deployment works out of the box,
+// while local http://localhost development keeps a cookie the browser accepts.
+const sameSite = parsed.data.COOKIE_SAMESITE ?? (isProd ? 'none' : 'lax');
+const secure = parsed.data.COOKIE_SECURE
+  ? parsed.data.COOKIE_SECURE === 'true'
+  : isProd;
+
+// A browser silently discards SameSite=None without Secure, which is impossible
+// to debug from the outside — refuse to boot instead.
+if (sameSite === 'none' && !secure) {
+  console.error(
+    'Invalid cookie configuration: COOKIE_SAMESITE=none requires COOKIE_SECURE=true ' +
+      '(browsers drop a SameSite=None cookie that is not Secure). Serve the API over HTTPS.',
+  );
+  process.exit(1);
+}
+
 export const env = {
   ...parsed.data,
-  isProd: parsed.data.NODE_ENV === 'production',
+  isProd,
+  cookieSameSite: sameSite,
+  cookieSecure: secure,
   // Browsers send an Origin with no path and no trailing slash
   // ("https://app.example.com"), so configured values are normalised to match.
   // A URL pasted straight from the address bar still works instead of silently

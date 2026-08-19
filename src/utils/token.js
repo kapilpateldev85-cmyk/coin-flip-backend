@@ -19,8 +19,8 @@ export const verifySessionToken = (token) =>
 export const setSessionCookie = (res, token) => {
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: env.isProd,
-    sameSite: env.isProd ? 'none' : 'lax',
+    secure: env.cookieSecure,
+    sameSite: env.cookieSameSite,
     domain: env.COOKIE_DOMAIN || undefined,
     path: '/',
     maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -30,8 +30,8 @@ export const setSessionCookie = (res, token) => {
 export const clearSessionCookie = (res) => {
   res.clearCookie(SESSION_COOKIE, {
     httpOnly: true,
-    secure: env.isProd,
-    sameSite: env.isProd ? 'none' : 'lax',
+    secure: env.cookieSecure,
+    sameSite: env.cookieSameSite,
     domain: env.COOKIE_DOMAIN || undefined,
     path: '/',
   });
