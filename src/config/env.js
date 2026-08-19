@@ -29,6 +29,10 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   JWT_EXPIRES_IN: z.string().default('7d'),
 
+  // Comma-separated allowlist and the single source of truth for CORS.
+  // localhost and 127.0.0.1 are different origins to a browser, so both are
+  // listed by default.
+  CORS_ORIGIN: z.string().default('http://localhost:3000,http://127.0.0.1:3000'),
   COOKIE_DOMAIN: z.string().optional(),
 
   // Tunable so a CI/integration run can raise the ceiling without disabling
@@ -60,4 +64,16 @@ if (!parsed.success) {
 export const env = {
   ...parsed.data,
   isProd: parsed.data.NODE_ENV === 'production',
+  // Browsers send an Origin with no path and no trailing slash
+  // ("https://app.example.com"), so configured values are normalised to match.
+  // A URL pasted straight from the address bar still works instead of silently
+  // failing every preflight.
+  //
+  // An entry may contain "*" as a wildcard, which matches any run of characters
+  // except "/" — e.g. "https://my-app-*.vercel.app" covers every preview
+  // deployment of that project without opening up all of vercel.app.
+  corsOrigins: parsed.data.CORS_ORIGIN
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
 };

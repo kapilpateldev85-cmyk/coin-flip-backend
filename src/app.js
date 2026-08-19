@@ -10,30 +10,31 @@ import { errorHandler, notFound } from './middlewares/error.middleware.js';
 import { globalLimiter } from './middlewares/rateLimit.middleware.js';
 import { apiRouter } from './routes/index.js';
 
-/**
- * Origins allowed to call this API, hardcoded here rather than read from .env.
- *
- * Add a deployment by editing this list — it needs a redeploy to take effect,
- * which is the trade for not depending on an environment variable being set
- * correctly on the host.
- */
-export const ALLOWED_ORIGINS = [
-  'http://localhost:3000',
-  'http://127.0.0.1:3000',
-  'https://coin-flip-client-zl6y-3frb6vwmp-kapilpateldev85-cmyks-projects.vercel.app',
-];
-
-/**
- * Browsers send an Origin with no path and no trailing slash
- * ("https://app.example.com"), so entries are normalised the same way. That
- * means a URL pasted straight from the address bar — trailing slash included —
- * still matches instead of silently failing every preflight.
- */
+/** Browsers send an Origin with no path and no trailing slash. */
 const normalise = (origin) => String(origin).trim().replace(/\/+$/, '');
 
-const ALLOWED = new Set(ALLOWED_ORIGINS.map(normalise));
+/**
+ * Turns an allowlist entry into a matcher. Every regex metacharacter is escaped
+ * except `*`, which becomes `[^/]*` — so a wildcard can span a subdomain or a
+ * deployment suffix but can never cross a `/` and match a different host.
+ *
+ * `https://my-app-*.vercel.app` therefore covers every preview deployment of
+ * that one project, without allowing all of vercel.app.
+ */
+const toMatcher = (pattern) => {
+  const escaped = normalise(pattern).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${escaped.replace(/\\\*/g, '[^/]*')}$`);
+};
 
-export const isOriginAllowed = (origin) => !origin || ALLOWED.has(normalise(origin));
+const MATCHERS = env.corsOrigins.map(toMatcher);
+
+/**
+ * CORS allowlist check. The list comes from CORS_ORIGIN in .env, which is the
+ * single source of truth — add a deployed frontend by editing that variable, no
+ * code change needed.
+ */
+export const isOriginAllowed = (origin) =>
+  !origin || MATCHERS.some((matcher) => matcher.test(normalise(origin)));
 
 export const createApp = () => {
   const app = express();

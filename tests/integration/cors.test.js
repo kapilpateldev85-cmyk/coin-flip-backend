@@ -1,4 +1,5 @@
-import { ALLOWED_ORIGINS, isOriginAllowed } from '../../src/app.js';
+import { isOriginAllowed } from '../../src/app.js';
+import { env } from '../../src/config/env.js';
 import { clearDatabase, client, connect, disconnect } from '../helpers/harness.js';
 
 beforeAll(connect);
@@ -60,25 +61,43 @@ describe('CORS allowlist', () => {
 });
 
 /**
- * The allowlist is hardcoded in src/app.js, so these assert the list itself and
- * the normalisation that makes a pasted URL (with its trailing slash) match.
+ * The allowlist comes from CORS_ORIGIN in .env, so these assert the parsing of
+ * that variable and the matching rules applied to it.
  */
-describe('ALLOWED_ORIGINS (hardcoded in src/app.js)', () => {
-  it('includes the local dev origins and the deployed frontend', () => {
-    expect(ALLOWED_ORIGINS).toEqual(expect.arrayContaining([
+describe('CORS_ORIGIN allowlist (from .env)', () => {
+  it('parses the configured list, trimming whitespace', () => {
+    expect(env.corsOrigins).toEqual([
       'http://localhost:3000',
       'http://127.0.0.1:3000',
-      'https://coin-flip-client.onrender.com',
-    ]));
+      'https://app.example.com',
+      'https://preview-*.example.dev',
+    ]);
   });
 
-  it('accepts a listed origin', () => {
-    expect(isOriginAllowed('https://coin-flip-client.onrender.com')).toBe(true);
-    expect(isOriginAllowed('http://localhost:3000')).toBe(true);
+  it('matches a wildcard entry, so rotating preview URLs keep working', () => {
+    // Vercel mints a new hostname per deployment; the wildcard covers them
+    // without re-editing .env every time.
+    expect(isOriginAllowed('https://preview-abc123.example.dev')).toBe(true);
+    expect(isOriginAllowed('https://preview-git-main-someone.example.dev')).toBe(true);
   });
 
-  it('accepts a listed origin pasted with a trailing slash', () => {
-    expect(isOriginAllowed('https://coin-flip-client.onrender.com/')).toBe(true);
+  it('keeps a wildcard scoped to its own host pattern', () => {
+    // Must not become a blanket "any subdomain" or "any host" rule.
+    expect(isOriginAllowed('https://other.example.dev')).toBe(false);
+    expect(isOriginAllowed('https://preview-abc.example.dev.evil.com')).toBe(false);
+    expect(isOriginAllowed('http://preview-abc.example.dev')).toBe(false);
+    // A wildcard must never cross a path separator.
+    expect(isOriginAllowed('https://preview-a/b.example.dev')).toBe(false);
+  });
+
+  it('accepts every configured origin', () => {
+    for (const origin of env.corsOrigins) {
+      expect(isOriginAllowed(origin)).toBe(true);
+    }
+  });
+
+  it('accepts an origin pasted with a trailing slash', () => {
+    expect(isOriginAllowed('https://app.example.com/')).toBe(true);
   });
 
   it('accepts a missing origin (curl, health checks, server-to-server)', () => {
@@ -86,12 +105,12 @@ describe('ALLOWED_ORIGINS (hardcoded in src/app.js)', () => {
     expect(isOriginAllowed('')).toBe(true);
   });
 
-  it('rejects anything not on the list', () => {
+  it('rejects anything not configured', () => {
     expect(isOriginAllowed('https://evil.example.com')).toBe(false);
     // A lookalike host must not pass.
-    expect(isOriginAllowed('https://coin-flip-client.onrender.com.evil.com')).toBe(false);
+    expect(isOriginAllowed('https://app.example.com.evil.com')).toBe(false);
     // Scheme is part of the origin.
-    expect(isOriginAllowed('http://coin-flip-client.onrender.com')).toBe(false);
+    expect(isOriginAllowed('http://app.example.com')).toBe(false);
     // So is the port.
     expect(isOriginAllowed('http://localhost:3001')).toBe(false);
   });

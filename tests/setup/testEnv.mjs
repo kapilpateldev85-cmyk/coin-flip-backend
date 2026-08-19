@@ -29,6 +29,9 @@ if (!/127\.0\.0\.1|localhost/.test(process.env.MONGODB_URI)) {
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test-secret-value-that-is-long-enough-to-pass-validation-000000';
 process.env.JWT_EXPIRES_IN = '1h';
+// Stands in for a deployed frontend so the allowlist is exercised as configured.
+process.env.CORS_ORIGIN =
+  'http://localhost:3000,http://127.0.0.1:3000,https://app.example.com,https://preview-*.example.dev';
 
 // Fixed game economics so assertions can use literal numbers:
 // 5 seats x $10 = a $50 pot, each player opening on $100.
