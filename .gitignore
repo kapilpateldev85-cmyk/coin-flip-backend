@@ -1,0 +1,26 @@
+# dependencies
+node_modules/
+
+# secrets — .env is the single source of configuration and is NEVER committed.
+# It holds the Atlas credentials and JWT_SECRET. Every variable it must contain
+# is documented in README.md, so a fresh clone can recreate it.
+.env
+.env.*
+
+# logs
+*.log
+npm-debug.log*
+logs/
+
+# test / coverage output
+coverage/
+.nyc_output/
+
+# local mongo data if someone points dbpath in here
+mongo-data/
+
+# editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
