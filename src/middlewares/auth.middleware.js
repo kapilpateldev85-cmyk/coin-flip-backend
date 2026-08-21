@@ -3,10 +3,6 @@ import { catchAsync } from '../utils/http.js';
 import { ApiError } from '../utils/ApiError.js';
 import { SESSION_COOKIE, verifySessionToken } from '../utils/token.js';
 
-// JWT `iat` is whole seconds, so allow a second of slack: a token minted in the
-// same second as a password change must not be rejected as stale.
-const CLOCK_SKEW_MS = 1000;
-
 /**
  * Establishes identity from the signed httpOnly session cookie only.
  * The frontend has no way to claim a user id — it is never read from the body,
@@ -33,8 +29,15 @@ export const requireAuth = catchAsync(async (req, _res, next) => {
 
   if (!user) return next(ApiError.unauthorized('Session user no longer exists'));
 
-  const issuedAtMs = (payload.iat ?? 0) * 1000;
-  if (issuedAtMs + CLOCK_SKEW_MS < new Date(user.passwordChangedAt).getTime()) {
+  // Compare at whole-second granularity on both sides. `iat` is seconds while
+  // passwordChangedAt keeps milliseconds, so comparing them directly needs a
+  // fudge factor and can revoke a perfectly good token issued in the same
+  // second as the change. Flooring both makes it exact: only a token from a
+  // strictly earlier second is stale.
+  const issuedAtSec = payload.iat ?? 0;
+  const changedAtSec = Math.floor(new Date(user.passwordChangedAt).getTime() / 1000);
+
+  if (issuedAtSec < changedAtSec) {
     return next(
       ApiError.unauthorized('Password was changed — please log in again', {
         code: 'SESSION_REVOKED',

@@ -14,6 +14,11 @@ apiRouter.get('/health', (_req, res) => {
   });
 });
 
-apiRouter.use('/auth', authRouter);
+// Never let a proxy or CDN cache an auth response: a cached 401 (or a cached
+// /auth/me from another user) is indistinguishable from a random logout.
+apiRouter.use('/auth', (req, res, next) => {
+  res.set('Cache-Control', 'no-store, private');
+  next();
+}, authRouter);
 apiRouter.use('/wallet', walletRouter);
 apiRouter.use('/game', gameRouter);
